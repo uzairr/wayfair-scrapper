@@ -1,0 +1,187 @@
+{
+  "description": "20 pilot products for Wayfair scraper validation — 10 Tempur-pedic and 10 Stearns & Foster across mattress collections, foundations, and accessories.",
+  "models": [
+    "10238231",
+    "10238232",
+    "10238251",
+    "10238261",
+    "10238262",
+    "10241231",
+    "10241232",
+    "10241251",
+    "10241261",
+    "10241262",
+    "53001330",
+    "53008831",
+    "53007731",
+    "53008131",
+    "53008431",
+    "53007831",
+    "53345231",
+    "63048930",
+    "151131P4",
+    "53008931"
+  ],
+  "products": [
+    {
+      "model": "10238231",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-LuxeBreeze® Medium Hybrid Twin XL",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "5199.00"
+    },
+    {
+      "model": "10238232",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-LuxeBreeze® Medium Hybrid Split Cal King",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "5199.00"
+    },
+    {
+      "model": "10238251",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-LuxeBreeze® Medium Hybrid Queen",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "5699.00"
+    },
+    {
+      "model": "10238261",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-LuxeBreeze® Medium Hybrid King",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "6399.00"
+    },
+    {
+      "model": "10238262",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-LuxeBreeze® Medium Hybrid Cal King",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "6399.00"
+    },
+    {
+      "model": "10241231",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-ProBreeze® Medium Twin XL",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "3899.00"
+    },
+    {
+      "model": "10241232",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-ProBreeze® Medium Split Cal King",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "3899.00"
+    },
+    {
+      "model": "10241251",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-ProBreeze® Medium Queen",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "4399.00"
+    },
+    {
+      "model": "10241261",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-ProBreeze® Medium King",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "5099.00"
+    },
+    {
+      "model": "10241262",
+      "manufacturer": "Tempur-pedic",
+      "short_description": "Tempur-ProBreeze® Medium Cal King",
+      "color": "",
+      "collection": "TEMPUR-Breeze®",
+      "price": "5099.00"
+    },
+    {
+      "model": "53001330",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Studio Medium Tight Top Twin",
+      "color": "",
+      "collection": "Studio",
+      "price": "1699.00"
+    },
+    {
+      "model": "53008831",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Estate Soft Tight Top Twin Long",
+      "color": "",
+      "collection": "Estate",
+      "price": "2299.00"
+    },
+    {
+      "model": "53007731",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Lux Estate Ultra Firm Tight Top Twin Long",
+      "color": "Blue",
+      "collection": "Lux Estate",
+      "price": "3099.00"
+    },
+    {
+      "model": "53008131",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Reserve Medium Tight Top Twin Long",
+      "color": "Blue",
+      "collection": "Reserve",
+      "price": "4699.00"
+    },
+    {
+      "model": "53008431",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Lux Estate Soft Euro Pillowtop Twin Long",
+      "color": "Blue",
+      "collection": "Lux Estate",
+      "price": "3399.00"
+    },
+    {
+      "model": "53007831",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Lux Hybrid Medium Tight Top Twin Long",
+      "color": "",
+      "collection": "Lux Hybrid",
+      "price": "3199.00"
+    },
+    {
+      "model": "53345231",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Lux Hybrid Elite Firm Twin Long",
+      "color": "",
+      "collection": "Lux Hybrid Elite",
+      "price": "3349.00"
+    },
+    {
+      "model": "63048930",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Stearns & Foster® Flat Foundation - High Profile 9\" Twin",
+      "color": "",
+      "collection": "Foundations",
+      "price": "240.00"
+    },
+    {
+      "model": "151131P4",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Stearns & Foster® Studio Pillow",
+      "color": "",
+      "collection": "Pillows",
+      "price": "129.00"
+    },
+    {
+      "model": "53008931",
+      "manufacturer": "Stearns & Foster",
+      "short_description": "Estate Firm Tight Top Twin Long",
+      "color": "Blue/White",
+      "collection": "Estate",
+      "price": "2299.00"
+    }
+  ]
+}

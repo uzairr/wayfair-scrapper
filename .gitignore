@@ -1,0 +1,7 @@
+.chrome-profile-wayfair/
+logs/
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
