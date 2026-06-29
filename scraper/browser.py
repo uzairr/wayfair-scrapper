@@ -18,8 +18,17 @@ from scraper.config import (
     chrome_cdp_url,
     chrome_channel,
     headless,
+    pdp_block_attempts,
+    pdp_block_retry_seconds,
+    pdp_navigation_wait_ms,
 )
 from scraper.chrome_profile import prepare_chrome_profile
+from scraper.pdp import (
+    humanize_pdp_page,
+    is_wayfair_pdp_blocked_html,
+    is_wayfair_pdp_ready_html,
+    wait_for_pdp_ready,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -40,11 +49,48 @@ BROWSER_HEADERS = {
 
 LISTING_EXTRACT_SCRIPT = """
 () => {
-  const MAX = 50;
+  const MAX = 80;
   const SKIP = new Set([
     'sale', 'open box', 'clearance', 'add to cart', 'shop now', 'see price in cart',
+    'shop all', 'ends soon',
   ]);
+  const JUNK_TITLE = [
+    /flash\\s+sale/i,
+    /^shop\\s+all$/i,
+    /^sale$/i,
+    /^clearance$/i,
+  ];
   const priceRe = /\\$[\\d,]+\\.?\\d*/g;
+  const SIZE_PATTERNS = [
+    [/\\bsplit\\s+cal(?:ifornia)?\\s+king\\b/i, 'split_cal_king'],
+    [/\\bsplit\\s+king\\b/i, 'split_king'],
+    [/\\btwin\\s*xl\\b/i, 'twin_xl'],
+    [/\\bextra[\\s-]+long\\s+twin\\b/i, 'twin_xl'],
+    [/\\bcal(?:ifornia)?\\s+king\\b/i, 'cal_king'],
+    [/\\btwin\\b/i, 'twin'],
+    [/\\bqueen\\b/i, 'queen'],
+    [/\\bfull\\b/i, 'full'],
+    [/\\bking\\b/i, 'king'],
+  ];
+  const SIZE_LABELS = {
+    twin: 'Twin',
+    twin_xl: 'Twin XL',
+    full: 'Full',
+    queen: 'Queen',
+    king: 'King',
+    cal_king: 'California King',
+    split_cal_king: 'Split California King',
+    split_king: 'Split King',
+  };
+
+  function isJunkTitle(title) {
+    const lower = (title || '').trim().toLowerCase();
+    if (!lower || lower.length < 8 || SKIP.has(lower)) return true;
+    for (const pattern of JUNK_TITLE) {
+      if (pattern.test(lower)) return true;
+    }
+    return false;
+  }
 
   function parsePrice(text) {
     const matches = text.match(priceRe);
@@ -56,13 +102,41 @@ LISTING_EXTRACT_SCRIPT = """
     return null;
   }
 
-  function canonicalUrl(href) {
+  function parseSize(text) {
+    if (!text) return null;
+    for (const [pattern, code] of SIZE_PATTERNS) {
+      if (pattern.test(text)) return code;
+    }
+    return null;
+  }
+
+  function listingUrl(href) {
     try {
       const url = new URL(href, 'https://www.wayfair.com');
-      return url.origin + url.pathname;
+      const piid = url.searchParams.get('piid');
+      const base = url.origin + url.pathname;
+      return piid ? `${base}?piid=${encodeURIComponent(piid)}` : base;
     } catch (_err) {
       return href;
     }
+  }
+
+  function piidFromUrl(href) {
+    try {
+      return new URL(href, 'https://www.wayfair.com').searchParams.get('piid');
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function tileTextFromLink(link) {
+    let current = link.parentElement;
+    for (let level = 0; level < 8 && current; level += 1) {
+      const text = (current.innerText || '').replace(/\\s+/g, ' ').trim();
+      if (text.length > 0) return text;
+      current = current.parentElement;
+    }
+    return (link.innerText || '').trim();
   }
 
   function priceFromAncestors(node, maxLevels = 10) {
@@ -80,11 +154,11 @@ LISTING_EXTRACT_SCRIPT = """
     const href = link.href;
     if (!href || href.startsWith('#')) return;
     const title = (link.innerText || '').trim().replace(/\\s+/g, ' ');
-    if (title.length < 8 || SKIP.has(title.toLowerCase())) return;
-    const key = canonicalUrl(href);
+    if (isJunkTitle(title)) return;
+    const key = listingUrl(href);
     const existing = grouped.get(key);
     if (!existing || title.length > existing.title.length) {
-      grouped.set(key, { title, url: href, link });
+      grouped.set(key, { title, url: key, link, href });
     }
   });
 
@@ -92,7 +166,22 @@ LISTING_EXTRACT_SCRIPT = """
   for (const entry of grouped.values()) {
     const price = priceFromAncestors(entry.link);
     if (price === null) continue;
-    results.push({ title: entry.title, price, url: entry.url, sku: null });
+    const tileText = tileTextFromLink(entry.link);
+    const size = parseSize(tileText) || parseSize(entry.title);
+    const payload = {
+      title: entry.title,
+      price,
+      url: entry.url,
+      sku: null,
+      piid: piidFromUrl(entry.href),
+      tile_text: tileText,
+    };
+    if (size) {
+      payload.size = size;
+      payload.size_label = SIZE_LABELS[size] || size;
+      payload.variant_label = payload.size_label;
+    }
+    results.push(payload);
     if (results.length >= MAX) break;
   }
   return results;
@@ -108,7 +197,9 @@ class FetchResult:
     candidates: list[dict]
     api_payloads: list[dict | list] = field(default_factory=list)
     blocked: bool = False
+    block_reason: str | None = None
     error: str | None = None
+    attempts: int = 1
 
 
 class WayfairBrowser:
@@ -241,10 +332,47 @@ class WayfairBrowser:
             self._page.remove_listener('response', on_response)
 
     def fetch_detail(self, product_url: str) -> FetchResult:
-        """Navigate to a Wayfair PDP and return rendered HTML for parsing."""
+        """Navigate to a Wayfair PDP with retries, captcha waits, and load polling."""
         if self._page is None:
             raise RuntimeError('Browser session is not started')
 
+        max_attempts = pdp_block_attempts()
+        last_block_reason: str | None = None
+        last_result: FetchResult | None = None
+
+        for block_attempt in range(max_attempts):
+            if block_attempt:
+                wait_seconds = pdp_block_retry_seconds() * block_attempt
+                logger.warning(
+                    'PDP blocked; retrying in %.0fs (attempt %s/%s) url=%s reason=%s',
+                    wait_seconds,
+                    block_attempt + 1,
+                    max_attempts,
+                    product_url,
+                    last_block_reason,
+                )
+                time.sleep(wait_seconds)
+
+            last_result = self._fetch_detail_once(product_url, attempt_number=block_attempt + 1)
+            if not last_result.blocked and not last_result.error:
+                return last_result
+
+            last_block_reason = last_result.block_reason or last_result.error or 'unknown block'
+
+        assert last_result is not None
+        return FetchResult(
+            url=product_url,
+            html=last_result.html,
+            status_code=last_result.status_code,
+            candidates=[],
+            blocked=True,
+            block_reason=last_block_reason,
+            attempts=max_attempts,
+        )
+
+    def _fetch_detail_once(self, product_url: str, *, attempt_number: int) -> FetchResult:
+        assert self._page is not None
+        page = self._page
         captured_payloads: list[dict | list] = []
 
         def on_response(response: Response) -> None:
@@ -263,47 +391,93 @@ class WayfairBrowser:
             if isinstance(body, (dict, list)):
                 captured_payloads.append(body)
 
-        self._page.on('response', on_response)
+        page.on('response', on_response)
         try:
-            self._human_pause(1.0, 2.5)
-            response = self._page.goto(
+            self._human_pause(1.5, 3.5)
+            response = page.goto(
                 product_url,
                 wait_until='domcontentloaded',
                 timeout=DEFAULT_PAGE_TIMEOUT_MS,
             )
-            self._page.wait_for_timeout(DEFAULT_NAVIGATION_WAIT_MS)
+            page.wait_for_timeout(pdp_navigation_wait_ms())
 
-            html = self._page.content()
+            load_state = wait_for_pdp_ready(page, url=product_url)
+            if load_state == 'captcha':
+                return FetchResult(
+                    url=product_url,
+                    html=page.content(),
+                    status_code=response.status if response else 0,
+                    candidates=[],
+                    api_payloads=captured_payloads,
+                    blocked=True,
+                    block_reason='captcha_unresolved',
+                    attempts=attempt_number,
+                )
+            if load_state == 'blocked':
+                html = page.content()
+                return FetchResult(
+                    url=product_url,
+                    html=html,
+                    status_code=response.status if response else 0,
+                    candidates=[],
+                    api_payloads=captured_payloads,
+                    blocked=True,
+                    block_reason='pdp_not_ready',
+                    attempts=attempt_number,
+                )
+
+            humanize_pdp_page(page)
+            html = page.content()
             status_code = response.status if response else 0
 
-            from prices.scrapers.wayfair.block_detection import is_wayfair_blocked
+            if is_wayfair_pdp_blocked_html(html) and not is_wayfair_pdp_ready_html(html):
+                return FetchResult(
+                    url=product_url,
+                    html=html,
+                    status_code=status_code,
+                    candidates=[],
+                    api_payloads=captured_payloads,
+                    blocked=True,
+                    block_reason='bot_block',
+                    attempts=attempt_number,
+                )
 
+            logger.info(
+                'PDP fetch success url=%s attempt=%s status=%s bytes=%s',
+                product_url,
+                attempt_number,
+                status_code,
+                len(html),
+            )
             return FetchResult(
                 url=product_url,
                 html=html,
                 status_code=status_code,
                 candidates=[],
                 api_payloads=captured_payloads,
-                blocked=is_wayfair_blocked(html),
+                blocked=False,
+                attempts=attempt_number,
             )
         except Exception as exc:
-            logger.exception('Detail fetch failed url=%s', product_url)
+            logger.exception('Detail fetch failed url=%s attempt=%s', product_url, attempt_number)
             return FetchResult(
                 url=product_url,
                 html='',
                 status_code=0,
                 candidates=[],
+                blocked=False,
                 error=str(exc),
+                attempts=attempt_number,
             )
         finally:
-            self._page.remove_listener('response', on_response)
+            page.remove_listener('response', on_response)
 
     def _scroll_results(self) -> None:
         if self._page is None:
             return
-        for _ in range(3):
-            self._page.mouse.wheel(0, random.randint(500, 900))
-            self._page.wait_for_timeout(random.randint(400, 900))
+        for _ in range(5):
+            self._page.mouse.wheel(0, random.randint(600, 1000))
+            self._page.wait_for_timeout(random.randint(500, 1000))
 
     def _human_pause(self, low: float, high: float) -> None:
         time.sleep(random.uniform(low, high))

@@ -13,13 +13,20 @@ DEFAULT_LOG_DIR = PROJECT_ROOT / 'logs'
 DEFAULT_CHROME_PROFILE = PROJECT_ROOT / '.chrome-profile-wayfair'
 
 WAYFAIR_BASE_URL = 'https://www.wayfair.com'
-WAYFAIR_SEARCH_TMPL = 'https://www.wayfair.com/keyword.php?keyword={query}'
+WAYFAIR_SEARCH_TMPL = 'https://www.wayfair.com/keyword.php?keyword={query}{filters_suffix}'
 SEMANTIC_THRESHOLD = 0.72
 SEMANTIC_THRESHOLD_SITE_SETTING = 72  # maps to 0.72 via gate_semantic
-MAX_CANDIDATES = 50
+MAX_CANDIDATES = 80
 DEFAULT_REQUEST_DELAY_SECONDS = 90
 DEFAULT_PAGE_TIMEOUT_MS = 60_000
 DEFAULT_NAVIGATION_WAIT_MS = 3_000
+DEFAULT_PDP_NAVIGATION_WAIT_MS = 5_000
+DEFAULT_WAYFAIR_DETAIL_DELAY_SECONDS = 60
+DEFAULT_PDP_BLOCK_ATTEMPTS = 3
+DEFAULT_PDP_BLOCK_RETRY_SECONDS = 60
+DEFAULT_PDP_LOAD_TIMEOUT_SECONDS = 45
+DEFAULT_PDP_CAPTCHA_WAIT_SECONDS = 180
+DEFAULT_PDP_POLL_INTERVAL_SECONDS = 2.5
 
 
 def lake_effect_root() -> Path:
@@ -126,3 +133,45 @@ def semantic_threshold() -> float:
             return round(value / 100, 3)
         return value
     return SEMANTIC_THRESHOLD
+
+
+def _float_env(name: str, default: float) -> float:
+    raw = (os.environ.get(name) or '').strip()
+    if raw:
+        return float(raw)
+    return default
+
+
+def _int_env(name: str, default: int) -> int:
+    raw = (os.environ.get(name) or '').strip()
+    if raw:
+        return int(raw)
+    return default
+
+
+def wayfair_detail_delay_seconds() -> float:
+    return _float_env('WAYFAIR_DETAIL_DELAY_SECONDS', DEFAULT_WAYFAIR_DETAIL_DELAY_SECONDS)
+
+
+def pdp_navigation_wait_ms() -> int:
+    return _int_env('PDP_NAVIGATION_WAIT_MS', DEFAULT_PDP_NAVIGATION_WAIT_MS)
+
+
+def pdp_block_attempts() -> int:
+    return max(1, _int_env('PDP_BLOCK_ATTEMPTS', DEFAULT_PDP_BLOCK_ATTEMPTS))
+
+
+def pdp_block_retry_seconds() -> float:
+    return _float_env('PDP_BLOCK_RETRY_SECONDS', DEFAULT_PDP_BLOCK_RETRY_SECONDS)
+
+
+def pdp_load_timeout_seconds() -> float:
+    return _float_env('PDP_LOAD_TIMEOUT_SECONDS', DEFAULT_PDP_LOAD_TIMEOUT_SECONDS)
+
+
+def pdp_captcha_wait_seconds() -> float:
+    return _float_env('PDP_CAPTCHA_WAIT_SECONDS', DEFAULT_PDP_CAPTCHA_WAIT_SECONDS)
+
+
+def pdp_poll_interval_seconds() -> float:
+    return _float_env('PDP_POLL_INTERVAL_SECONDS', DEFAULT_PDP_POLL_INTERVAL_SECONDS)

@@ -32,6 +32,7 @@ def new_run_log(*, dry_run: bool = False) -> dict:
             'detail_writes': 0,
             'detail_skipped_fresh': 0,
             'detail_failures': 0,
+            'reject_reasons': {},
         },
     }
 
@@ -46,6 +47,10 @@ def serialize_candidate_for_log(candidate: dict, evaluation: dict | None = None)
         'manufacturer': candidate.get('manufacturer'),
         'color': candidate.get('color'),
         'collection': candidate.get('collection'),
+        'size': candidate.get('size'),
+        'size_label': candidate.get('size_label'),
+        'piid': candidate.get('piid'),
+        'variant_label': candidate.get('variant_label'),
     }
     if evaluation:
         payload.update({
@@ -55,6 +60,10 @@ def serialize_candidate_for_log(candidate: dict, evaluation: dict | None = None)
             'matched': evaluation.get('matched'),
             'gate': evaluation.get('gate'),
             'reject_reason': evaluation.get('reject_reason'),
+            'client_size': evaluation.get('client_size'),
+            'candidate_size': evaluation.get('candidate_size'),
+            'size_gate': evaluation.get('size_gate'),
+            'price_in_range': evaluation.get('price_in_range'),
         })
     return payload
 
@@ -98,6 +107,9 @@ def append_entry(
                 'url': match.get('url'),
                 'gate': match.get('gate'),
                 'confidence': match.get('confidence'),
+                'size': match.get('size'),
+                'size_label': match.get('size_label'),
+                'piid': match.get('piid'),
             }
             for match in matches
         ],
@@ -118,6 +130,12 @@ def append_entry(
         gate = match.get('gate')
         if gate in summary['matches_by_gate']:
             summary['matches_by_gate'][gate] += 1
+
+    reject_counts = summary.setdefault('reject_reasons', {})
+    for evaluation in (candidate_evaluations or []):
+        reason = evaluation.get('reject_reason')
+        if reason:
+            reject_counts[reason] = reject_counts.get(reason, 0) + 1
 
 
 def append_detail_result(log: dict, *, status: str) -> None:

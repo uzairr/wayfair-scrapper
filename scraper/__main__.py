@@ -25,7 +25,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         '--skip-detail',
         action='store_true',
-        help='Listing + match only; do not fetch PDPs or write MatchPair rows',
+        help='Listing + match only; do not write MatchPair rows to the database',
     )
     parser.add_argument(
         '--no-db',

@@ -1,4 +1,4 @@
-"""Orchestrate listing fetch, semantic matching, and optional DB writes."""
+"""Orchestrate listing fetch, semantic matching, and DB writes from listing data."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from scraper.config import (
 )
 from scraper.django_setup import setup_django
 from scraper.log import append_detail_result, append_entry, finalize_log, new_run_log, write_log
-from scraper.query import build_search_url
+from scraper.query import iter_search_urls
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +46,29 @@ def _site_threshold_setting() -> int:
     return int(threshold)
 
 
+def _detail_from_listing_match(match: dict) -> dict:
+    """Build the detail payload for write_match from listing + matcher output."""
+    return {
+        'url': match.get('url') or '',
+        'title': match.get('title') or '',
+        'price': match.get('price'),
+        'sku': match.get('sku') or '',
+    }
+
+
+def _merge_candidates(existing: list[dict], new_items: list[dict]) -> list[dict]:
+    merged = list(existing)
+    seen = {candidate.get('url') for candidate in existing if candidate.get('url')}
+    for candidate in new_items:
+        url = candidate.get('url')
+        if url and url in seen:
+            continue
+        if url:
+            seen.add(url)
+        merged.append(candidate)
+    return merged
+
+
 def run_product(
     browser: WayfairBrowser,
     product: dict,
@@ -55,19 +78,26 @@ def run_product(
     parser,
     skip_detail: bool = False,
     write_db: bool = True,
+    log: dict | None = None,
 ) -> ProductRunResult:
     from matching.engine import run_with_evaluations
-    from prices.parsers.generic_html import merge_detail_with_match
     from prices.parsers.identifiers import enrich_candidate
     from prices.scrapers.wayfair.urls import canonical_wayfair_url
     from prices.writer import match_is_fresh, write_match
 
     model = product['model']
-    search_url = build_search_url(
+    catalog_size = None
+    if client_product is not None:
+        from matching.utils.size import client_product_size_code
+
+        catalog_size = client_product_size_code(client_product.short_description)
+    search_tiers = iter_search_urls(
         manufacturer=product['manufacturer'],
         short_description=product['short_description'],
-    )
-    result = ProductRunResult(model=model, search_url=search_url)
+        collection=product.get('collection') or '',
+        client_size=catalog_size,
+    )[:2]
+    result = ProductRunResult(model=model, search_url=search_tiers[0][1] if search_tiers else '')
 
     if client_product is None:
         result.error = f'ClientProduct {model} not found in database'
@@ -81,37 +111,59 @@ def run_product(
         result.error = 'CompetitorSite wayfair.com not found — run seed_competitor_sites'
         return result
 
-    fetch = browser.fetch_listing(search_url)
-    if fetch.error:
-        result.error = fetch.error
-        return result
-    if fetch.blocked:
-        result.error = 'Wayfair bot-block page detected'
-        return result
-
-    candidates = [enrich_candidate(candidate) for candidate in fetch.candidates]
-    if not candidates and fetch.html:
-        candidates = parser.parse_listing(fetch.html)
-
-    for candidate in candidates:
-        if candidate.get('url'):
-            candidate['url'] = canonical_wayfair_url(candidate['url'])
-
+    candidates: list[dict] = []
+    evaluations: list[dict] = []
+    matches: list[dict] = []
     threshold_setting = _site_threshold_setting()
-    matches, evaluations = run_with_evaluations(
-        client_product,
-        candidates,
-        semantic_threshold=threshold_setting,
-    )
 
-    for match in matches:
-        if match.get('url'):
-            match['url'] = canonical_wayfair_url(match['url'])
+    for tier_index, (tier_label, search_url) in enumerate(search_tiers):
+        fetch = browser.fetch_listing(search_url)
+        if fetch.error:
+            result.error = fetch.error
+            return result
+        if fetch.blocked:
+            result.error = 'Wayfair bot-block page detected'
+            return result
+
+        tier_candidates = [enrich_candidate(candidate) for candidate in fetch.candidates]
+        if not tier_candidates and fetch.html:
+            tier_candidates = parser.parse_listing(fetch.html)
+
+        for candidate in tier_candidates:
+            if candidate.get('url'):
+                candidate['url'] = canonical_wayfair_url(candidate['url'])
+
+        candidates = _merge_candidates(candidates, tier_candidates)
+        tier_matches, tier_evaluations = run_with_evaluations(
+            client_product,
+            candidates,
+            semantic_threshold=threshold_setting,
+        )
+
+        result.search_url = search_url
+        evaluations = tier_evaluations
+        matches = tier_matches
+
+        if matches:
+            logger.info('Match found on %s search tier=%s model=%s', tier_label, tier_index + 1, model)
+            break
+
+        if tier_index < len(search_tiers) - 1:
+            logger.info(
+                'No match on %s tier for model=%s; trying fallback search (%s)',
+                tier_label,
+                model,
+                search_tiers[tier_index + 1][0],
+            )
 
     result.candidate_count = len(candidates)
     result.candidates = candidates
     result.matches = matches
     result.candidate_evaluations = evaluations
+
+    for match in matches:
+        if match.get('url'):
+            match['url'] = canonical_wayfair_url(match['url'])
 
     if not skip_detail and write_db and matches:
         for match in matches:
@@ -119,24 +171,39 @@ def run_product(
             if not url:
                 continue
             if match_is_fresh(client_product, site, url):
-                logger.info('Detail skipped (fresh) model=%s url=%s', model, url)
+                logger.info('Match skipped (fresh) model=%s url=%s', model, url)
+                if log is not None:
+                    append_detail_result(log, status='skipped_fresh')
                 continue
 
-            detail_fetch = browser.fetch_detail(url)
-            if detail_fetch.error or detail_fetch.blocked:
+            detail = _detail_from_listing_match(match)
+            if detail.get('price') is None:
                 logger.warning(
-                    'Detail fetch failed model=%s url=%s error=%s blocked=%s',
+                    'Match missing listing price, cannot write model=%s url=%s',
                     model,
                     url,
-                    detail_fetch.error,
-                    detail_fetch.blocked,
                 )
+                if log is not None:
+                    append_detail_result(log, status='failed')
                 continue
 
-            detail = parser.parse_detail(detail_fetch.html)
-            detail = merge_detail_with_match(detail, match)
-            write_match(client_product, site, detail, match)
-            logger.info('Detail written model=%s url=%s', model, url)
+            try:
+                write_match(client_product, site, detail, match)
+            except Exception:
+                logger.exception('Match write failed model=%s url=%s', model, url)
+                if log is not None:
+                    append_detail_result(log, status='failed')
+                continue
+
+            logger.info(
+                'Match written model=%s url=%s gate=%s confidence=%s',
+                model,
+                url,
+                match.get('gate'),
+                match.get('confidence'),
+            )
+            if log is not None:
+                append_detail_result(log, status='written')
 
     return result
 
@@ -195,6 +262,7 @@ def run_pilot(
                 parser=parser,
                 skip_detail=skip_detail,
                 write_db=write_db,
+                log=log,
             )
 
             if pair_result.error:
